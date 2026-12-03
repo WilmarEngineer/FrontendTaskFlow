@@ -1,30 +1,166 @@
 /* =========================================================
-   TASKFLOW - SPRING BOOT + MYSQL (PARTE 1 DE 6)
+   TASKFLOW - MODO LOCALSTORAGE (PARTE 1 DE 6)
    ========================================================= */
 
-const API_URL = (window.location.protocol === 'file:') ? 'http://localhost:8080' : '';
+const LocalDB = {
+    get: (key) => JSON.parse(localStorage.getItem(key)) || [],
+    set: (key, data) => localStorage.setItem(key, JSON.stringify(data)),
+    nextId: (lista, idField) => lista.length > 0 ? Math.max(...lista.map(i => i[idField] || 0)) + 1 : 1
+};
+
+function inicializarDatosBaseLocal() {
+    let usuarios = LocalDB.get('tf_usuarios');
+    if (usuarios.length === 0) {
+        usuarios = [{
+            usuId: 1,
+            usuNombre: 'Admin',
+            usuApellido: 'TaskFlow',
+            usuCorreo: 'admin@taskflow.com',
+            usuTipDoc: 'CC',
+            usuNumDoc: '10000000',
+            usuEstado: true
+        }];
+        LocalDB.set('tf_usuarios', usuarios);
+    }
+
+    let categorias = LocalDB.get('tf_categorias');
+    if (categorias.length === 0) {
+        categorias = [{
+            catId: 1,
+            catNombre: 'General',
+            catDescripcion: 'Categoría general',
+            catActiva: true,
+            catColor: '#2563EB',
+            catIcono: 'folder',
+            catFechaCreacion: new Date().toISOString().split('T')[0]
+        }];
+        LocalDB.set('tf_categorias', categorias);
+    }
+
+    let plantillas = LocalDB.get('tf_plantillas');
+    if (plantillas.length === 0) {
+        plantillas = [{
+            planId: 1,
+            usuario: { usuId: usuarios[0].usuId },
+            planNombre: 'Estándar',
+            planDescripcion: 'Plantilla base',
+            planPrioridad: 'media',
+            planFechaCreacion: new Date().toISOString().split('T')[0]
+        }];
+        LocalDB.set('tf_plantillas', plantillas);
+    }
+
+    return {
+        usuId: usuarios[0].usuId,
+        catId: categorias[0].catId,
+        planId: plantillas[0].planId
+    };
+}
 
 const API = {
     async get(endpoint) {
-        const res = await fetch(`${API_URL}${endpoint}`);
-        if (!res.ok) throw new Error(`Error GET ${endpoint}`);
-        return await res.json();
+        inicializarDatosBaseLocal();
+        if (endpoint === '/usuarios') return LocalDB.get('tf_usuarios');
+        if (endpoint === '/proyectos') return LocalDB.get('tf_proyectos');
+        if (endpoint === '/tareas') return LocalDB.get('tf_tareas');
+        if (endpoint === '/usuarios-tareas') return LocalDB.get('tf_usuarios_tareas');
+        if (endpoint === '/usuarios-proyectos') return LocalDB.get('tf_usuarios_proyectos');
+        if (endpoint === '/etiquetas-usuarios') return LocalDB.get('tf_etiquetas_usuarios');
+        if (endpoint === '/categorias') return LocalDB.get('tf_categorias');
+        if (endpoint === '/plantillas') return LocalDB.get('tf_plantillas');
+        return [];
     },
     async post(endpoint, data) {
-        const res = await fetch(`${API_URL}${endpoint}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(data)
-        });
-        if (!res.ok) throw new Error(`Error POST ${endpoint}`);
-        return await res.json();
+        inicializarDatosBaseLocal();
+        if (endpoint === '/usuarios') {
+            const lista = LocalDB.get('tf_usuarios');
+            const existe = lista.some(u =>
+                u.usuEstado &&
+                ((u.usuCorreo || '').toLowerCase() === (data.usuCorreo || '').toLowerCase() ||
+                 (u.usuNumDoc || '') === (data.usuNumDoc || ''))
+            );
+            if (existe) throw new Error('Usuario duplicado');
+            const nuevo = { ...data, usuId: LocalDB.nextId(lista, 'usuId') };
+            lista.push(nuevo);
+            LocalDB.set('tf_usuarios', lista);
+            return lista;
+        }
+        if (endpoint === '/proyectos') {
+            const lista = LocalDB.get('tf_proyectos');
+            const existe = lista.some(p => !p.proArchivado && p.proNombre.toLowerCase() === data.proNombre.toLowerCase());
+            if (existe) throw new Error('Proyecto duplicado');
+            const nuevo = { ...data, proId: LocalDB.nextId(lista, 'proId') };
+            lista.push(nuevo);
+            LocalDB.set('tf_proyectos', lista);
+            return lista;
+        }
+        if (endpoint === '/tareas') {
+            const lista = LocalDB.get('tf_tareas');
+            const nuevo = { ...data, tarId: LocalDB.nextId(lista, 'tarId') };
+            lista.push(nuevo);
+            LocalDB.set('tf_tareas', lista);
+            return lista;
+        }
+        if (endpoint === '/usuarios-tareas') {
+            const lista = LocalDB.get('tf_usuarios_tareas');
+            const usuarios = LocalDB.get('tf_usuarios');
+            const tareas = LocalDB.get('tf_tareas');
+            const usuObj = usuarios.find(u => u.usuId == data.usuario.usuId) || data.usuario;
+            const tarObj = tareas.find(t => t.tarId == data.tarea.tarId) || data.tarea;
+            const nuevo = {
+                tarUsuId: LocalDB.nextId(lista, 'tarUsuId'),
+                usuario: usuObj,
+                tarea: tarObj
+            };
+            lista.push(nuevo);
+            LocalDB.set('tf_usuarios_tareas', lista);
+            return lista;
+        }
+        return [];
     },
     async put(endpoint, data = null) {
-        const options = { method: 'PUT', headers: { 'Content-Type': 'application/json' } };
-        if (data) options.body = JSON.stringify(data);
-        const res = await fetch(`${API_URL}${endpoint}`, options);
-        if (!res.ok) throw new Error(`Error PUT ${endpoint}`);
-        return await res.json();
+        if (endpoint === '/tareas' && data) {
+            const lista = LocalDB.get('tf_tareas').map(t => t.tarId === data.tarId ? data : t);
+            LocalDB.set('tf_tareas', lista);
+            return lista;
+        }
+        if (endpoint.startsWith('/tareas-down')) {
+            const code = parseInt(endpoint.split('code=')[1]);
+            const lista = LocalDB.get('tf_tareas').filter(t => t.tarId !== code);
+            LocalDB.set('tf_tareas', lista);
+            return lista;
+        }
+        if (endpoint.startsWith('/proyectos-down')) {
+            const name = decodeURIComponent(endpoint.split('name=')[1]);
+            const lista = LocalDB.get('tf_proyectos').map(p => p.proNombre === name ? { ...p, proArchivado: true } : p);
+            LocalDB.set('tf_proyectos', lista);
+            return lista;
+        }
+        if (endpoint.startsWith('/usuarios-down')) {
+            const code = parseInt(endpoint.split('code=')[1]);
+            const lista = LocalDB.get('tf_usuarios').map(u => u.usuId === code ? { ...u, usuEstado: false } : u);
+            LocalDB.set('tf_usuarios', lista);
+            return lista;
+        }
+        if (endpoint.startsWith('/usuarios-tareas-down')) {
+            const code = parseInt(endpoint.split('code=')[1]);
+            const lista = LocalDB.get('tf_usuarios_tareas').filter(ut => ut.tarUsuId !== code);
+            LocalDB.set('tf_usuarios_tareas', lista);
+            return lista;
+        }
+        if (endpoint.startsWith('/usuarios-proyectos-down')) {
+            const code = parseInt(endpoint.split('code=')[1]);
+            const lista = LocalDB.get('tf_usuarios_proyectos').filter(up => up.usuProId !== code);
+            LocalDB.set('tf_usuarios_proyectos', lista);
+            return lista;
+        }
+        if (endpoint.startsWith('/etiquetas-usuarios-down')) {
+            const code = parseInt(endpoint.split('code=')[1]);
+            const lista = LocalDB.get('tf_etiquetas_usuarios').filter(eu => eu.etiUsuProId !== code);
+            LocalDB.set('tf_etiquetas_usuarios', lista);
+            return lista;
+        }
+        return [];
     }
 };
 
@@ -40,49 +176,11 @@ const ActividadLog = {
 };
 
 async function asegurarDatosBaseMySQL() {
-    let usuarios = await API.get('/usuarios');
-    if (usuarios.length === 0) {
-        usuarios = await API.post('/usuarios', {
-            usuNombre: 'Admin',
-            usuApellido: 'TaskFlow',
-            usuCorreo: 'admin@taskflow.com',
-            usuTipDoc: 'CC',
-            usuNumDoc: '10000000',
-            usuEstado: true
-        });
-    }
-
-    let categorias = await API.get('/categorias');
-    if (categorias.length === 0) {
-        categorias = await API.post('/categorias', {
-            catNombre: 'General',
-            catDescripcion: 'Categoría general',
-            catActiva: true,
-            catColor: '#2563EB',
-            catIcono: 'folder',
-            catFechaCreacion: new Date().toISOString().split('T')[0]
-        });
-    }
-
-    let plantillas = await API.get('/plantillas');
-    if (plantillas.length === 0) {
-        plantillas = await API.post('/plantillas', {
-            usuario: { usuId: usuarios[0].usuId },
-            planNombre: 'Estándar',
-            planDescripcion: 'Plantilla base',
-            planPrioridad: 'media',
-            planFechaCreacion: new Date().toISOString().split('T')[0]
-        });
-    }
-
-    return {
-        usuId: usuarios[0].usuId,
-        catId: categorias[0].catId,
-        planId: plantillas[0].planId
-    };
+    return inicializarDatosBaseLocal();
 }
+
 /* =========================================================
-   TASKFLOW - SPRING BOOT + MYSQL (PARTE 2 DE 6)
+   TASKFLOW - MODO LOCALSTORAGE (PARTE 2 DE 6)
    ========================================================= */
 
 async function abrirModalTarea() {
@@ -135,12 +233,12 @@ async function guardarNuevaTarea(e) {
             plantilla: { planId: base.planId }
         });
 
-        ActividadLog.add(`Se creó la tarea "${titulo}" en MySQL.`);
+        ActividadLog.add(`Se creó la tarea "${titulo}".`);
         cerrarModalTarea();
         await renderizarDashboard();
         await renderizarProyectos();
     } catch (err) {
-        alert('Error al guardar la tarea en Spring Boot.');
+        alert('Error al guardar la tarea.');
         console.error(err);
     }
 }
@@ -180,7 +278,7 @@ async function renderizarDashboard(filtroBusqueda = '') {
         );
 
         contTareas.innerHTML = filtradas.length === 0
-            ? `<p class="texto-vacio">No hay tareas pendientes en la base de datos.</p>`
+            ? `<p class="texto-vacio">No hay tareas pendientes.</p>`
             : filtradas.map(t => {
                 const badgeClase = t.tarPrioridad === 'alta' ? 'badge-alta' : (t.tarPrioridad === 'media' ? 'badge-media' : 'badge-baja');
                 const badgeTexto = t.tarPrioridad === 'alta' ? 'Prioridad alta' : (t.tarPrioridad === 'media' ? 'Prioridad media' : 'Prioridad baja');
@@ -201,7 +299,7 @@ async function renderizarDashboard(filtroBusqueda = '') {
 
         const contProy = document.getElementById('lista-proyectos-activos');
         contProy.innerHTML = activos.length === 0
-            ? `<p class="texto-vacio">Aún no hay proyectos en MySQL.</p>`
+            ? `<p class="texto-vacio">Aún no hay proyectos creados.</p>`
             : activos.map((p, index) => {
                 const tProy = tareas.filter(t => t.tarDescripcion === p.proNombre);
                 const comp = tProy.filter(t => t.tarEstado === 'completada').length;
@@ -246,8 +344,9 @@ async function completarTareaRapido(tarId) {
     ActividadLog.add(`Se completó "${tarea.tarTitulo}".`);
     await renderizarDashboard();
 }
+
 /* =========================================================
-   TASKFLOW - SPRING BOOT + MYSQL (PARTE 3 DE 6)
+   TASKFLOW - MODO LOCALSTORAGE (PARTE 3 DE 6)
    ========================================================= */
 
 function abrirModalProyecto() {
@@ -322,7 +421,7 @@ async function renderizarProyectos() {
     }
 
     contCards.innerHTML = proyectos.length === 0
-        ? `<p class="texto-vacio">No hay proyectos en MySQL. Haz clic en "+ Nuevo proyecto".</p>`
+        ? `<p class="texto-vacio">No hay proyectos creados. Haz clic en "+ Nuevo proyecto".</p>`
         : proyectos.map(p => {
             const tProy = tareas.filter(t => t.tarDescripcion === p.proNombre);
             const comp = tProy.filter(t => t.tarEstado === 'completada').length;
@@ -375,8 +474,9 @@ async function renderizarProyectos() {
             }).join('');
     });
 }
+
 /* =========================================================
-   TASKFLOW - SPRING BOOT + MYSQL (PARTE 4 DE 6)
+   TASKFLOW - MODO LOCALSTORAGE (PARTE 4 DE 6)
    ========================================================= */
 
 let filtroEstadoActual = 'todas';
@@ -502,10 +602,9 @@ async function cambiarEstadoDesdeTabla(tarId, nuevoEstado) {
 }
 
 async function eliminarTarea(tarId) {
-    if (!confirm('¿Eliminar esta tarea de la base de datos?')) return;
+    if (!confirm('¿Eliminar esta tarea?')) return;
 
     try {
-        // 1. Verificar si la tarea tiene un usuario asignado en USUARIOTAREA y desvincularlo primero
         const relaciones = await API.get('/usuarios-tareas');
         const asignacionesDeEstaTarea = relaciones.filter(ut => ut.tarea && ut.tarea.tarId === tarId);
 
@@ -513,13 +612,11 @@ async function eliminarTarea(tarId) {
             await API.put(`/usuarios-tareas-down?code=${ut.tarUsuId}`);
         }
 
-        // 2. Ahora sí eliminar la tarea de MySQL
         await API.put(`/tareas-down?code=${tarId}`);
-        
         ActividadLog.add('Se eliminó una tarea.');
         await renderizarMisTareas();
     } catch (err) {
-        alert('No se pudo eliminar la tarea. Revisa la consola de Eclipse.');
+        alert('No se pudo eliminar la tarea.');
         console.error(err);
     }
 }
@@ -581,8 +678,9 @@ async function renderizarMisTareas() {
         `;
     }).join('');
 }
+
 /* =========================================================
-   TASKFLOW - SPRING BOOT + MYSQL (PARTE 5 DE 6)
+   TASKFLOW - MODO LOCALSTORAGE (PARTE 5 DE 6)
    ========================================================= */
 
 function abrirModalMiembro() {
@@ -616,7 +714,7 @@ async function guardarNuevoMiembro(e) {
             usuNumDoc: numDoc,
             usuEstado: true
         });
-        ActividadLog.add(`Se registró a ${nombreCompleto} en MySQL.`);
+        ActividadLog.add(`Se registró a ${nombreCompleto}.`);
         cerrarModalMiembro();
         await renderizarEquipo();
     } catch (err) {
@@ -654,7 +752,7 @@ async function renderizarEquipo() {
     );
 
     if (filtrados.length === 0) {
-        grid.innerHTML = `<div class="texto-vacio">No hay usuarios activos en MySQL. Haz clic en "+ Agregar integrante".</div>`;
+        grid.innerHTML = `<div class="texto-vacio">No hay usuarios activos. Haz clic en "+ Agregar integrante".</div>`;
         return;
     }
 
@@ -676,7 +774,7 @@ async function renderizarEquipo() {
                     </div>
                     <div class="miembro-detalles">
                         <p><strong>Correo:</strong> ${u.usuCorreo || 'Sin correo'}</p>
-                        <p><strong>Estado:</strong> Activo en BD</p>
+                        <p><strong>Estado:</strong> Activo</p>
                     </div>
                 </div>
                 <div class="miembro-metricas">
@@ -751,8 +849,9 @@ async function renderizarInformes() {
             return `<tr><td><strong>${u.usuNombre} ${u.usuApellido}</strong></td><td>${u.usuCorreo || ''}</td><td>${tm.length}</td><td style="color:#00C878;font-weight:bold;">${cm}</td></tr>`;
         }).join('');
 }
+
 /* =========================================================
-   TASKFLOW - SPRING BOOT + MYSQL (PARTE 6 DE 6)
+   TASKFLOW - MODO LOCALSTORAGE (PARTE 6 DE 6)
    ========================================================= */
 
 async function exportarInformeCSV() {
@@ -762,7 +861,7 @@ async function exportarInformeCSV() {
     tareas.forEach(t => csv += `${t.tarId},"${t.tarTitulo}","${t.tarDescripcion || 'General'}","${t.tarPrioridad}","${t.tarEstado}","${t.tarFechaLimite || ''}"\n`);
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
-    a.download = 'Reporte_TaskFlow_MySQL.csv';
+    a.download = 'Reporte_TaskFlow.csv';
     a.click();
 }
 
@@ -772,7 +871,7 @@ async function exportarRespaldoJSON() {
     ]);
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify({ proyectos, tareas, usuarios }, null, 2)], { type: 'application/json' }));
-    a.download = 'Respaldo_TaskFlow_MySQL.json';
+    a.download = 'Respaldo_TaskFlow.json';
     a.click();
 }
 
@@ -782,56 +881,14 @@ function limpiarSoloActividad() {
         alert('Historial limpiado.');
     }
 }
+
 async function reiniciarTodoElSistema() {
-    if (!confirm('ADVERTENCIA: Se eliminarán TODAS las tareas y proyectos de la base de datos. ¿Deseas continuar?')) return;
-
-    try {
-        // 1. Eliminar primero la tabla más hija: ETIQUETAUSUARIO
-        const etiquetasUsuarios = await API.get('/etiquetas-usuarios');
-        for (const eu of etiquetasUsuarios) {
-            await API.put(`/etiquetas-usuarios-down?code=${eu.etiUsuProId}`);
-        }
-
-        // 2. Eliminar relaciones intermedias: USUARIOTAREA y USUARIOPROYECTO
-        const [usuariosTareas, usuariosProyectos] = await Promise.all([
-            API.get('/usuarios-tareas'),
-            API.get('/usuarios-proyectos')
-        ]);
-
-        for (const ut of usuariosTareas) {
-            await API.put(`/usuarios-tareas-down?code=${ut.tarUsuId}`);
-        }
-
-        for (const up of usuariosProyectos) {
-            await API.put(`/usuarios-proyectos-down?code=${up.usuProId}`);
-        }
-
-        // 3. Ahora sí eliminar todas las TAREAS y PROYECTOS
-        const [tareas, proyectos] = await Promise.all([
-            API.get('/tareas'),
-            API.get('/proyectos')
-        ]);
-
-        for (const t of tareas) {
-            await API.put(`/tareas-down?code=${t.tarId}`);
-        }
-
-        for (const p of proyectos) {
-            if (!p.proArchivado) {
-                await API.put(`/proyectos-down?name=${encodeURIComponent(p.proNombre)}`);
-            }
-        }
-
-        // 4. Limpiar datos locales
-        localStorage.clear();
-
-        alert('Todos los datos han sido eliminados correctamente.');
-        window.location.href = 'index.html';
-    } catch (err) {
-        alert('Error al eliminar datos. Revisa la consola de Eclipse.');
-        console.error(err);
-    }
+    if (!confirm('ADVERTENCIA: Se eliminarán TODAS las tareas y proyectos guardados. ¿Deseas continuar?')) return;
+    localStorage.clear();
+    alert('Todos los datos han sido eliminados correctamente.');
+    window.location.href = 'index.html';
 }
+
 /* =========================================================
    AUTENTICACIÓN Y SESIÓN DE USUARIO (login.html)
    ========================================================= */
@@ -856,7 +913,8 @@ function cambiarModoAuth(modo) {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-    // 1. Iniciar sesión validando contra MySQL (/usuarios)
+    inicializarDatosBaseLocal();
+
     const formLogin = document.getElementById('form-login');
     if (formLogin) {
         formLogin.addEventListener('submit', async (e) => {
@@ -881,13 +939,12 @@ document.addEventListener('DOMContentLoaded', () => {
                     msgError.style.display = 'block';
                 }
             } catch (err) {
-                msgError.textContent = 'No se pudo conectar con el servidor Spring Boot.';
+                msgError.textContent = 'Error al iniciar sesión.';
                 msgError.style.display = 'block';
             }
         });
     }
 
-    // 2. Registrar nuevo usuario en MySQL (POST /usuarios)
     const formReg = document.getElementById('form-registro');
     if (formReg) {
         formReg.addEventListener('submit', async (e) => {
@@ -919,7 +976,6 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // 3. Mostrar saludo personalizado si hay usuario logueado en index.html
     const usuarioActivo = JSON.parse(localStorage.getItem('tf_usuario_activo'));
     const subtituloMain = document.querySelector('.encabezado .texto-secundario');
     if (usuarioActivo && subtituloMain && document.getElementById('kpi-pendientes')) {
